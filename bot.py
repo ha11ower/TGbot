@@ -11,6 +11,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9221528101:AAF9eVcLwmlOhKekqpz5a7u5BJDsfn73hAM")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "1402716634"))
 FILE_NAME = os.getenv("FILE_NAME", "applications.csv")
+USERS_FILE = os.getenv("USERS_FILE", "users.txt")
 
 # --- СОСТОЯНИЯ (FSM) ---
 class ApplicationStates(StatesGroup):
@@ -23,9 +24,36 @@ bot = Bot(token=BOT_TOKEN)
 storage = MemoryStorage()
 dp = Dispatcher(storage=storage)
 
+# --- ФУНКЦИИ ДЛЯ РАБОТЫ С ПОЛЬЗОВАТЕЛЯМИ ---
+def add_user(user_id: int):
+    """Добавляет пользователя в список, если его там еще нет"""
+    if not os.path.isfile(USERS_FILE):
+        with open(USERS_FILE, mode='w', encoding='utf-8') as file:
+            file.write(f"{user_id}\n")
+        return
+    
+    with open(USERS_FILE, mode='r', encoding='utf-8') as file:
+        existing_users = [line.strip() for line in file.readlines()]
+    
+    if str(user_id) not in existing_users:
+        with open(USERS_FILE, mode='a', encoding='utf-8') as file:
+            file.write(f"{user_id}\n")
+
+def get_all_users() -> list:
+    """Получает список всех пользователей"""
+    if not os.path.isfile(USERS_FILE):
+        return []
+    
+    with open(USERS_FILE, mode='r', encoding='utf-8') as file:
+        users = [int(line.strip()) for line in file.readlines() if line.strip()]
+    return users
+
 # --- ХЕНДЛЕРЫ ---
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message, state: FSMContext):
+    # Сохраняем пользователя
+    add_user(message.from_user.id)
+    
     await state.set_state(ApplicationStates.nickname)
     await message.answer(
         "🔥 <b>Привет! Заявка на турнир по CS.</b>\n\n"
@@ -108,7 +136,6 @@ async def process_notes(message: types.Message, state: FSMContext):
 # --- 🆕 КОМАНДА ДЛЯ АДМИНА: СКАЧАТЬ CSV ---
 @dp.message(Command("getcsv"))
 async def cmd_getcsv(message: types.Message):
-    # Защита: только админ может скачивать файл
     if message.from_user.id != ADMIN_ID:
         await message.answer("⛔ У тебя нет доступа к этой команде.")
         return
@@ -144,9 +171,75 @@ async def cmd_stats(message: types.Message):
         await message.answer(f"📊 <b>Статистика заявок:</b>\n\nВсего подано: <b>{total}</b>", parse_mode="HTML")
 
 
+# --- 🆕 МАССОВАЯ РАССЫЛКА ---
+@dp.message(Command("broadcast"))
+async def cmd_broadcast(message: types.Message):
+    """Отправляет сообщение всем пользователям"""
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("⛔ У тебя нет доступа к этой команде.")
+        return
+
+    # Получаем текст для рассылки (всё, что после команды /broadcast)
+    text_to_send = message.text.replace("/broadcast", "", 1).strip()
+    
+    if not text_to_send:
+        await message.answer(
+            "⚠️ <b>Как использовать:</b>\n\n"
+            "<code>/broadcast Текст сообщения</code>\n\n"
+            "Пример:\n"
+            "<code>/broadcast Привет! Турнир состоится 15 декабря в 18:00</code>",
+            parse_mode="HTML"
+        )
+        return
+
+    users = get_all_users()
+    if not users:
+        await message.answer("⚠️ Список пользователей пуст.")
+        return
+
+    await message.answer(f"📤 Начинаю рассылку для <b>{len(users)}</b> пользователей...")
+
+    success_count = 0
+    fail_count = 0
+
+    for user_id in users:
+        try:
+            await bot.send_message(user_id, text_to_send)
+            success_count += 1
+            await asyncio.sleep(0.05)  # Задержка, чтобы не получить бан от Telegram
+        except Exception as e:
+            fail_count += 1
+            print(f"Не удалось отправить сообщение пользователю {user_id}: {e}")
+
+    await message.answer(
+        f"✅ <b>Рассылка завершена!</b>\n\n"
+        f"📤 Отправлено успешно: <b>{success_count}</b>\n"
+        f"❌ Не доставлено: <b>{fail_count}</b>\n"
+        f"📊 Всего пользователей: <b>{len(users)}</b>",
+        parse_mode="HTML"
+    )
+
+
+@dp.message(Command("users"))
+async def cmd_users(message: types.Message):
+    """Показывает количество зарегистрированных пользователей"""
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("⛔ У тебя нет доступа к этой команде.")
+        return
+
+    users = get_all_users()
+    await message.answer(
+        f"👥 <b>Статистика пользователей:</b>\n\n"
+        f"Всего зарегистрировано: <b>{len(users)}</b>",
+        parse_mode="HTML"
+    )
+
+
 async def main():
     print("Бот запущен!")
     await dp.start_polling(bot)
 
+if __name__ == "__main__":
+    asyncio.run(main())
 if __name__ == "__main__":
     asyncio.run(main())
